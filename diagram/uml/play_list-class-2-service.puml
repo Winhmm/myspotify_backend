@@ -1,0 +1,147 @@
+@startuml PlaylistModule_2_Service
+
+title Class Diagram - Module Playlist (2/2): Controller, Service, Repository
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "controller" {
+    class PlaylistController <<controller>> {
+        -me(authentication): Long
+        +createPlaylist(): POST /api/playlists
+        +getMyPlaylists(): GET /api/playlists/me
+        +getPublicPlaylists(): GET /api/playlists/users/{userId}
+        +getPlaylist(): GET /api/playlists/{playlistId}
+        +updatePlaylist(): PUT /api/playlists/{playlistId}
+        +updateCover(): PUT /api/playlists/{playlistId}/cover
+        +removeCover(): DELETE /api/playlists/{playlistId}/cover
+        +addSong(): POST /api/playlists/{playlistId}/songs/{songId}
+        +removeSong(): DELETE /api/playlists/{playlistId}/songs/{songId}
+        +deletePlaylist(): DELETE /api/playlists/{playlistId}
+    }
+}
+
+package "service" {
+    class PlaylistService <<service>> {
+        -MAX_PLAYLISTS_PER_USER: int = 50
+        -MAX_SONGS_PER_PLAYLIST: int = 200
+        -COVER_FOLDER: String = "playlists"
+        +createPlaylist(ownerId, name, description, isPublic, songIds, coverFile): PlaylistDetailResponse
+        +getMyPlaylists(ownerId): List<PlaylistSummaryResponse>
+        +getPublicPlaylists(userId): List<PlaylistSummaryResponse>
+        +getPlaylistDetail(viewerId, playlistId): PlaylistDetailResponse
+        +updatePlaylist(ownerId, playlistId, name, description, isPublic): PlaylistDetailResponse
+        +updateCover(ownerId, playlistId, coverFile): PlaylistDetailResponse
+        +removeCover(ownerId, playlistId): PlaylistDetailResponse
+        +addSong(ownerId, playlistId, songId): PlaylistDetailResponse
+        +removeSong(ownerId, playlistId, songId): PlaylistDetailResponse
+        +deletePlaylist(ownerId, playlistId): void
+        -getUser(userId): User
+        -getOwnedPlaylist(ownerId, playlistId): Playlist
+        -loadPlayableSongs(songIds): List<Song>
+        -cleanDescription(description): String
+        -buildDetail(playlist, viewerId): PlaylistDetailResponse
+        -toSummaries(playlists): List<PlaylistSummaryResponse>
+        -resolveCover(playlist, now): String
+    }
+
+    class UserService <<service>>
+    class FileStorageService <<service>>
+}
+
+package "repository" {
+    interface PlaylistRepository <<repo>> {
+        +countByOwnerId(ownerId): long
+        +findWithOwnerById(playlistId): Optional<Playlist>
+        +findMyPlaylists(ownerId): List<Playlist>
+        +findPublicPlaylists(ownerId): List<Playlist>
+    }
+
+    interface PlaylistSongRepository <<repo>> {
+        +existsByPlaylistIdAndSongId(playlistId, songId): boolean
+        +countByPlaylistId(playlistId): long
+        +findByPlaylistIdAndSongId(playlistId, songId): Optional<PlaylistSong>
+        +findPlayableSongs(playlistId, now): List<PlaylistSong>
+        +countPlayableSongs(playlistId, now): long
+        +findPlayableCoverUrls(playlistId, now, pageable): List<String>
+        +deleteAllByPlaylistId(playlistId): int
+    }
+
+    interface SongRepository <<repo>>
+    interface UserRepository <<repo>>
+}
+
+package "mapper" {
+    class PlaylistMapper <<mapper>>
+}
+
+package "dto.playlist" {
+    class CreatePlaylistRequest <<dto>>
+    class UpdatePlaylistRequest <<dto>>
+    class PlaylistSummaryResponse <<dto>>
+    class PlaylistDetailResponse <<dto>>
+}
+
+PlaylistController ..> PlaylistService
+PlaylistController ..> UserService
+PlaylistController ..> CreatePlaylistRequest
+PlaylistController ..> UpdatePlaylistRequest
+PlaylistController ..> PlaylistSummaryResponse : returns
+PlaylistController ..> PlaylistDetailResponse : returns
+
+PlaylistService ..> PlaylistRepository
+PlaylistService ..> PlaylistSongRepository
+PlaylistService ..> SongRepository
+PlaylistService ..> UserRepository
+PlaylistService ..> FileStorageService
+PlaylistService ..> PlaylistMapper
+
+note right of PlaylistController
+    Không có @PreAuthorize
+    → mọi tài khoản đã đăng nhập
+      (USER, ARTIST, ADMIN) đều dùng được
+
+    **createPlaylist / updateCover** nhận
+        multipart/form-data, key ảnh: cover
+end note
+
+note right of PlaylistService
+    **createPlaylist**: cần ít nhất 1 bài,
+        tối đa 50 playlist / người,
+        tối đa 200 bài / playlist,
+        mọi bài phải đang phát hành
+        lỗi giữa chừng → xóa ảnh bìa vừa lưu
+
+    **getPlaylistDetail**:
+        owner → xem được
+        người khác → chỉ khi isPublic = true
+            và owner đang ACTIVE
+
+    **getOwnedPlaylist**: không phải owner
+        → AccessDeniedException (403)
+
+    **addSong**: bài đã có → báo lỗi
+
+    **resolveCover**: có coverUrl thì dùng,
+        không có → lấy ảnh bìa bài đầu tiên
+        đang phát hành trong playlist
+end note
+
+note right of PlaylistSongRepository
+    **findPlayable... / countPlayableSongs**:
+        chỉ lấy bài đang phát hành
+        (SongRepository.PUBLISHED_CONDITION)
+        → bài bị ẩn / xóa / gỡ tự biến mất
+          khỏi playlist, không cần xóa dòng
+end note
+
+note right of PlaylistRepository
+    **findWithOwnerById**: JOIN FETCH owner
+    **findPublicPlaylists**: chỉ isPublic = true
+        và chủ playlist đang ACTIVE
+    Sắp xếp createdAt giảm dần
+end note
+
+@enduml

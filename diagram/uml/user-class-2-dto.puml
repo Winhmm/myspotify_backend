@@ -1,0 +1,120 @@
+@startuml UserModule_2_Dto
+
+title Class Diagram - Module Người Dùng (2/5): DTO & Mapper
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "dto.auth" {
+    class RegisterRequest <<dto>> {
+        -username: String
+        -email: String
+        -password: String
+    }
+
+    class VerifyOtpRequest <<dto>> {
+        -email: String
+        -otpCode: String
+    }
+
+    class LoginRequest <<dto>> {
+        -email: String
+        -password: String
+    }
+
+    class LoginResponse <<dto>> {
+        -token: String
+        -userId: Long
+        -username: String
+        -role: Role
+    }
+
+    class ForgotPasswordRequest <<dto>> {
+        -email: String
+    }
+
+    class ResetPasswordRequest <<dto>> {
+        -email: String
+        -otpCode: String
+        -newPassword: String
+    }
+}
+
+package "dto.user" {
+    class UserProfileResponse <<dto>> {
+        -id: Long
+        -username: String
+        -email: String
+        -fullName: String
+        -avatarUrl: String
+        -accountStatus: AccountStatus
+        -role: Role
+        -artistRequestStatus: ArtistRequestStatus
+        -artistName: String
+        -bio: String
+    }
+
+    class UpdateProfileRequest <<dto>> {
+        -fullName: String
+    }
+
+    class RequestChangePasswordOtpRequest <<dto>> {
+        -currentPassword: String
+    }
+
+    class ChangePasswordRequest <<dto>> {
+        -otpCode: String
+        -newPassword: String
+    }
+
+    class RequestUpdateEmailOtpRequest <<dto>> {
+        -newEmail: String
+    }
+
+    class UpdateEmailRequest <<dto>> {
+        -otpCode: String
+    }
+
+    class AccountActionRequest <<dto>> {
+        -password: String
+    }
+
+    class ArtistRequest <<dto>> {
+        -artistName: String
+        -bio: String
+    }
+
+    class AssignRoleRequest <<dto>> {
+        -role: Role
+    }
+}
+
+package "mapper" {
+    class UserMapper <<mapper>> {
+        -UserMapper()
+        +{static} toUserProfileResponse(user): UserProfileResponse
+    }
+}
+
+package "entity" {
+    class User <<entity>>
+}
+
+UserMapper ..> User
+UserMapper ..> UserProfileResponse
+
+note right of UserMapper
+    Chuyển User (entity) → UserProfileResponse
+    Gom 1 chỗ, UserController và
+    AdminController dùng chung
+end note
+
+note bottom of AccountActionRequest
+    Dùng cho UC11 vô hiệu hóa
+    và UC12 xóa tài khoản
+    (nhập lại mật khẩu)
+end note
+
+@enduml

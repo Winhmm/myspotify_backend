@@ -1,0 +1,149 @@
+@startuml SongModule_3_Listen
+
+title Class Diagram - Module Bài Hát (3/7): Nghe nhạc, Thể loại, Lịch sử nghe
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "controller" {
+    class SongController <<controller>> {
+        +getSongs(): GET /api/songs?genreId&page&size
+        +searchSongs(): GET /api/songs/search
+        +getSong(): GET /api/songs/{songId}
+        +play(): POST /api/songs/{songId}/play
+        +getArtistPage(): GET /api/songs/artists/{artistId}
+    }
+
+    class GenreController <<controller>> {
+        +getGenres(): GET /api/genres
+    }
+
+    class ListeningHistoryController <<controller>> {
+        +getMyHistory(): GET /api/users/me/history
+    }
+}
+
+package "service" {
+    class SongService <<service>> {
+        -MAX_PAGE_SIZE: int = 50
+        -PLAY_COOLDOWN: Duration = 30s
+        -redisTemplate: StringRedisTemplate
+        +getPublishedSongs(genreId, page, size): Page<Song>
+        +getGenres(): List<Genre>
+        +searchSongs(keyword, page, size): Page<Song>
+        +getPublishedSong(songId): Song
+        +play(songId, email): void
+        +getArtist(artistId): User
+        +getArtistSongs(artistId, page, size): Page<Song>
+        -pageable(page, size): Pageable
+    }
+
+    class ListeningHistoryService <<service>> {
+        -RECENT_SONG_LIMIT: int = 10
+        +record(userId, songId): void {@Async}
+        +getRecentSongs(userId): List<ListeningHistoryResponse>
+    }
+
+    class UserService <<service>>
+}
+
+package "repository" {
+    interface SongRepository <<repo>> {
+        +PUBLISHED_CONDITION: String
+        +ACTIVE_FEATURED_CONDITION: String
+        +findPublished(now, pageable): Page<Song>
+        +findPublishedByGenre(genreId, now, pageable): Page<Song>
+        +searchPublished(keyword, now, pageable): Page<Song>
+        +findPublishedById(songId, now): Optional<Song>
+        +findPublishedByArtist(artistId, now, pageable): Page<Song>
+        +findPublishedByIds(songIds, now): List<Song>
+        +incrementPlayCount(songId): int
+        +findByArtistIdAndStatusNotOrderByCreatedAtDesc(artistId, status): List<Song>
+        +findByIdAndArtistId(id, artistId): Optional<Song>
+        +findByStatusNot(status, pageable): Page<Song>
+        +findByStatus(status, pageable): Page<Song>
+    }
+
+    interface GenreRepository <<repo>> {
+        +findAllByOrderByNameAsc(): List<Genre>
+    }
+
+    interface ListeningHistoryRepository <<repo>> {
+        +findTop100ByUserIdOrderByPlayedAtDesc(userId): List<ListeningHistory>
+    }
+
+    interface UserRepository <<repo>>
+}
+
+package "mapper" {
+    class SongMapper <<mapper>>
+}
+
+package "dto.song" {
+    class SongResponse <<dto>>
+    class ArtistSongsResponse <<dto>>
+    class GenreResponse <<dto>>
+    class ListeningHistoryResponse <<dto>>
+}
+
+SongController ..> SongService
+SongController ..> SongMapper
+SongController ..> SongResponse : returns
+SongController ..> ArtistSongsResponse : returns
+
+GenreController ..> SongService
+GenreController ..> SongMapper
+GenreController ..> GenreResponse : returns
+
+ListeningHistoryController ..> ListeningHistoryService
+ListeningHistoryController ..> UserService
+ListeningHistoryController ..> ListeningHistoryResponse : returns
+
+SongService ..> SongRepository
+SongService ..> UserRepository
+SongService ..> GenreRepository
+SongService ..> ListeningHistoryService
+
+ListeningHistoryService ..> ListeningHistoryRepository
+ListeningHistoryService ..> SongRepository
+ListeningHistoryService ..> SongMapper
+
+note right of SongController
+    Cần đăng nhập (mọi role)
+    Chỉ trả bài đã phát hành
+end note
+
+note right of SongService
+    **play**:
+        Redis key play:<songId>:<email>, sống 30 giây
+        → trong 30 giây nghe lại không tính thêm lượt
+        → lần đầu: incrementPlayCount
+          + ListeningHistoryService.record (@Async)
+end note
+
+note right of SongRepository
+    **PUBLISHED_CONDITION** (dùng trong các @Query):
+        status = APPROVED
+        AND releaseAt <= :now
+        AND artist.accountStatus = ACTIVE
+        AND artist.role = ARTIST
+
+    **searchPublished**: tìm theo tên bài,
+        nghệ danh Artist chính HOẶC Artist feat.
+
+    **findPublishedByArtist**: bài mà Artist đó
+        là Artist chính HOẶC được feat.
+
+    **incrementPlayCount**: @Modifying @Query
+        UPDATE ... SET playCount = playCount + 1
+end note
+
+note right of ListeningHistoryService
+    **getRecentSongs**: lấy 100 lượt nghe gần nhất
+        → bỏ trùng → 10 bài gần đây
+        → chỉ giữ bài còn đang phát hành
+end note
+
+@enduml

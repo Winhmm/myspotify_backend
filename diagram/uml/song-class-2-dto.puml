@@ -1,0 +1,179 @@
+@startuml SongModule_2_Dto
+
+title Class Diagram - Module Bài Hát (2/7): DTO & Mapper
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "dto.song" {
+    class SongResponse <<dto>> {
+        -id: Long
+        -title: String
+        -audioUrl: String
+        -coverUrl: String
+        -canvasUrl: String
+        -durationSeconds: Integer
+        -playCount: Long
+        -releaseAt: LocalDateTime
+        -artistId: Long
+        -artistName: String
+        -featuredArtists: List<ArtistSummary>
+        -genreId: Long
+        -genreName: String
+    }
+
+    class SongManageResponse <<dto>> {
+        -id: Long
+        -title: String
+        -audioUrl: String
+        -coverUrl: String
+        -canvasUrl: String
+        -durationSeconds: Integer
+        -playCount: Long
+        -status: SongStatus
+        -released: boolean
+        -releaseAt: LocalDateTime
+        -rejectReason: String
+        -artistId: Long
+        -artistName: String
+        -featuredArtists: List<ArtistSummary>
+        -genreId: Long
+        -genreName: String
+        -createdAt: LocalDateTime
+        -updatedAt: LocalDateTime
+    }
+
+    class ArtistSummary <<dto>> {
+        -id: Long
+        -artistName: String
+    }
+
+    class ArtistSongsResponse <<dto>> {
+        -artistId: Long
+        -artistName: String
+        -bio: String
+        -avatarUrl: String
+        -songs: PageResponse<SongResponse>
+    }
+
+    class GenreResponse <<dto>> {
+        -id: Long
+        -name: String
+    }
+
+    class ListeningHistoryResponse <<dto>> {
+        -song: SongResponse
+        -playedAt: LocalDateTime
+    }
+
+    class PageResponse<T> <<dto>> {
+        -content: List<T>
+        -page: int
+        -size: int
+        -totalElements: long
+        -totalPages: int
+    }
+
+    class UploadSongRequest <<dto>> {
+        -title: String
+        -genreId: Long
+        -audio: MultipartFile
+        -cover: MultipartFile
+        -featuredArtistIds: List<Long>
+        -releaseAt: LocalDateTime
+    }
+
+    class UpdateSongRequest <<dto>> {
+        -title: String
+        -featuredArtistIds: List<Long>
+    }
+
+    class UpdateReleaseRequest <<dto>> {
+        -releaseAt: LocalDateTime
+    }
+
+    class RejectSongRequest <<dto>> {
+        -reason: String
+    }
+}
+
+package "dto.lyrics" {
+    class LyricsRequest <<dto>> {
+        -content: String
+    }
+
+    class LyricsResponse <<dto>> {
+        -songId: Long
+        -synced: boolean
+        -content: String
+        -lines: List<LyricLine>
+        -updatedAt: LocalDateTime
+    }
+
+    class LyricLine <<dto>> {
+        -timeMs: Long
+        -text: String
+    }
+}
+
+package "dto.recommend" {
+    class RecommendApiResponse <<dto>> {
+        -recommendedIds: List<Long>
+        -recommendations: List<Long>
+    }
+}
+
+package "mapper" {
+    class SongMapper <<mapper>> {
+        -SongMapper()
+        +{static} toArtistSummary(user): ArtistSummary
+        +{static} toGenreResponse(genre): GenreResponse
+        +{static} toSongResponse(song): SongResponse
+        +{static} toManageResponse(song): SongManageResponse
+        +{static} toPageResponse(page, converter): PageResponse<T>
+        -{static} genreId(song): Long
+        -{static} genreName(song): String
+        -{static} activeFeaturedArtists(song): List<ArtistSummary>
+    }
+}
+
+SongResponse --> ArtistSummary
+SongManageResponse --> ArtistSummary
+ArtistSongsResponse --> PageResponse
+ListeningHistoryResponse --> SongResponse
+LyricsResponse --> LyricLine
+
+SongMapper ..> SongResponse
+SongMapper ..> SongManageResponse
+SongMapper ..> ArtistSummary
+SongMapper ..> GenreResponse
+SongMapper ..> PageResponse
+
+note right of SongMapper
+    Chuyển Song (entity) → DTO trả về frontend
+    Gom 1 chỗ, nhiều controller / service dùng chung
+
+    **activeFeaturedArtists**: chỉ lấy
+        Artist feat. đang ACTIVE và role = ARTIST
+        → người bị khóa / mất quyền bị ẩn tên
+end note
+
+note right of SongManageResponse
+    Dành cho Artist / Admin quản lý bài
+    released = status == APPROVED
+               && releaseAt <= hiện tại
+    → "Đã lên lịch" / "Đã phát hành"
+end note
+
+note right of SongResponse
+    Dành cho người nghe
+    (không có status, rejectReason)
+end note
+
+note right of RecommendApiResponse
+    JSON nhận từ Python AI service
+end note
+
+@enduml

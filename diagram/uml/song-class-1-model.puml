@@ -1,0 +1,113 @@
+@startuml SongModule_1_Model
+
+title Class Diagram - Module Bài Hát (1/7): Enum, Entity, Document
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "enums" {
+    enum SongStatus {
+        PENDING
+        APPROVED
+        REJECTED
+        HIDDEN
+        DELETED
+    }
+}
+
+package "entity" {
+    class User <<entity>>
+
+    class Song <<entity>> {
+        -id: Long
+        -artist: User
+        -featuredArtists: Set<User>
+        -genre: Genre
+        -title: String
+        -audioUrl: String
+        -coverUrl: String
+        -canvasUrl: String
+        -durationSeconds: Integer
+        -playCount: Long = 0
+        -status: SongStatus = PENDING
+        -releaseAt: LocalDateTime
+        -rejectReason: String
+        -createdAt: LocalDateTime
+        -updatedAt: LocalDateTime
+        -version: long {@Version}
+        #onCreate(): void {@PrePersist}
+        #onUpdate(): void {@PreUpdate}
+    }
+
+    class Genre <<entity>> {
+        -id: Long
+        -name: String
+    }
+
+    class SongLyrics <<entity>> {
+        -id: Long
+        -song: Song
+        -content: String {TEXT}
+        -updatedAt: LocalDateTime
+        #onSave(): void {@PrePersist @PreUpdate}
+    }
+}
+
+package "document (MongoDB)" {
+    class ListeningHistory <<document>> {
+        -id: String
+        -userId: Long
+        -songId: Long
+        -playedAt: LocalDateTime {TTL 90 ngày}
+    }
+}
+
+Song "*" --> "1" User : artist
+Song "*" --> "*" User : featuredArtists
+Song "*" --> "0..1" Genre : genre
+SongLyrics "0..1" --> "1" Song : song
+Song --> SongStatus
+ListeningHistory ..> User : userId
+ListeningHistory ..> Song : songId
+
+note right of SongStatus
+    PENDING  → UC26 tải lên (bài mới chờ duyệt)
+               hoặc bài REJECTED được sửa lại
+    APPROVED → UC35 Admin duyệt
+               (Đã lên lịch nếu release_at > hiện tại,
+                Đã phát hành nếu release_at ≤ hiện tại)
+    REJECTED → UC35 từ chối / UC36 gỡ bài
+    HIDDEN   → UC32 Artist tự ẩn
+    DELETED  → UC33 Xóa (soft delete)
+end note
+
+note right of Song
+    **artist**: Artist chính (@ManyToOne)
+        → có quyền sửa / ẩn / xóa bài
+    **featuredArtists**: Artist feat. (@ManyToMany)
+        → bảng trung gian song_featured_artists
+        → chỉ được ghi tên, không có quyền quản lý
+    **genre**: bắt buộc khi tải bài mới,
+        cột cho phép null cho bài cũ
+    **canvasUrl**: video nền ngắn (Canvas)
+    **version** (@Version): khóa lạc quan,
+        2 request sửa cùng lúc → 409
+end note
+
+note right of SongLyrics
+    1 bài có tối đa 1 bản lời
+    (@OneToOne, song_id unique)
+    content: dạng thường hoặc dạng LRC
+        [mm:ss.xx] lời → có đồng bộ thời gian
+end note
+
+note right of ListeningHistory
+    MongoDB, collection listening_history
+    Index (userId, playedAt)
+    playedAt có TTL → tự xóa sau 90 ngày
+    Chỉ lưu id (không có quan hệ JPA)
+end note
+
+@enduml

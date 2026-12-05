@@ -1,0 +1,84 @@
+@startuml SongModule_6_Lyrics
+
+title Class Diagram - Module Bài Hát (6/7): Lời bài hát
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "controller" {
+    class LyricsController <<controller>> {
+        +getLyrics(): GET /api/songs/{songId}/lyrics
+        +getMyLyrics(): GET /api/artist/songs/{songId}/lyrics
+        +saveLyrics(): PUT /api/artist/songs/{songId}/lyrics
+        +deleteLyrics(): DELETE /api/artist/songs/{songId}/lyrics
+    }
+}
+
+package "service" {
+    class LyricsService <<service>> {
+        -MAX_LINES: int = 300
+        -MAX_LINE_LENGTH: int = 200
+        -TIMED_LINE: Pattern
+        -TAG_LINE: Pattern
+        +getPublishedLyrics(songId): LyricsResponse
+        +getMyLyrics(artistId, songId): LyricsResponse
+        +saveLyrics(artistId, songId, content): LyricsResponse
+        +deleteLyrics(artistId, songId): void
+        -parseLyrics(content, song): List<LyricLine>
+        -toContent(lines): String
+        -formatTime(timeMs): String
+        -toResponse(song, lyrics): LyricsResponse
+        -getArtist(artistId): User
+        -getMySong(artistId, songId): Song
+    }
+
+    class SongService <<service>>
+    class UserService <<service>>
+}
+
+package "repository" {
+    interface SongLyricsRepository <<repo>> {
+        +findBySongId(songId): Optional<SongLyrics>
+    }
+
+    interface SongRepository <<repo>>
+    interface UserRepository <<repo>>
+}
+
+package "dto.lyrics" {
+    class LyricsRequest <<dto>>
+    class LyricsResponse <<dto>>
+    class LyricLine <<dto>>
+}
+
+LyricsController ..> LyricsService
+LyricsController ..> UserService
+LyricsController ..> LyricsRequest
+LyricsController ..> LyricsResponse : returns
+
+LyricsService ..> SongLyricsRepository
+LyricsService ..> SongRepository
+LyricsService ..> UserRepository
+LyricsService ..> SongService
+LyricsService ..> LyricLine
+
+note right of LyricsController
+    Không có @RequestMapping chung
+    **getLyrics**: mọi role đã đăng nhập
+    **getMyLyrics / saveLyrics / deleteLyrics**:
+        @PreAuthorize("hasRole('ARTIST')")
+        trên từng hàm
+end note
+
+note right of LyricsService
+    Tối đa 300 dòng, mỗi dòng 200 ký tự
+    Dòng có [mm:ss.xx] → synced = true
+    Chỉ Artist chính của bài được sửa / xóa lời
+    **getPublishedLyrics**: gọi
+        SongService.getPublishedSong
+        → chỉ xem lời bài đã phát hành
+end note
+
+@enduml

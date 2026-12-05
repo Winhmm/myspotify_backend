@@ -1,0 +1,91 @@
+@startuml SongModule_7_Recommend
+
+title Class Diagram - Module Bài Hát (7/7): Gợi ý bài hát
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "controller" {
+    class RecommendationController <<controller>> {
+        +getSimilarSongs(): GET /api/songs/{songId}/recommendations
+        +getArtistSongs(): GET /api/songs/{songId}/recommendations/artist
+        +getGenreSongs(): GET /api/recommendations/genres
+    }
+}
+
+package "service" {
+    class RecommendationService <<service>> {
+        -MAX_LIMIT: int = 20
+        -MAX_GENRES: int = 10
+        -SAME_ARTIST_LIMIT: int = 3
+        -CANDIDATE_POOL: int = 50
+        +getSimilarSongs(songId, limit, excludeIds): List<SongResponse>
+        +getArtistSongs(songId, limit): List<SongResponse>
+        +getGenreSongs(genreIds, limit): List<SongResponse>
+        -askPython(apiName, call): List<Long>
+        -loadPublishedInOrder(ids, excludeId, limit): List<Song>
+        -topSongsSameGenre(song, limit): List<Song>
+        -topSongsInGenres(genreIds, limit): List<Song>
+        -sameGenreFirst(songs, seed): List<Song>
+    }
+}
+
+package "client" {
+    class RecommendClient <<client>> {
+        -restClient: RestClient
+        +similarSongs(songId, topN): List<Long>
+        +artistSongs(songId, topN): List<Long>
+        +genreSongs(genreIds, topN): List<Long>
+        +playlistSongs(songIds, topN): List<Long>
+        -post(path, body): List<Long>
+    }
+}
+
+package "repository" {
+    interface SongRepository <<repo>>
+}
+
+package "mapper" {
+    class SongMapper <<mapper>>
+}
+
+package "dto" {
+    class SongResponse <<dto>>
+    class RecommendApiResponse <<dto>>
+}
+
+RecommendationController ..> RecommendationService
+RecommendationController ..> SongResponse : returns
+
+RecommendationService ..> RecommendClient
+RecommendationService ..> SongRepository
+RecommendationService ..> SongMapper
+RecommendClient ..> RecommendApiResponse
+
+note right of RecommendationController
+    Không có @PreAuthorize
+    → mọi tài khoản đã đăng nhập
+    limit mặc định: 5 (bài tương tự, cùng nghệ sĩ),
+        10 (theo thể loại)
+end note
+
+note right of RecommendationService
+    Gọi AI service (Python) qua RecommendClient
+    → nhận danh sách id bài hát
+    → lấy bài đã phát hành (findPublishedByIds),
+      giữ đúng thứ tự Python trả về
+
+    Python lỗi / không trả kết quả
+        → dự phòng: bài nghe nhiều nhất
+          cùng thể loại
+end note
+
+note right of RecommendClient
+    RestClient gọi Python service
+    base-url mặc định http://127.0.0.1:8000
+    timeout 3000ms
+end note
+
+@enduml

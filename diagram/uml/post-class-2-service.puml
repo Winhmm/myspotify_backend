@@ -1,0 +1,155 @@
+@startuml PostModule_2_Service
+
+title Class Diagram - Module Bài Đăng (2/2): Controller, Service, Repository
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "controller" {
+    class ArtistPostController <<controller>> {
+        -me(authentication): Long
+        +createPost(): POST /api/artist/posts
+        +getMyPosts(): GET /api/artist/posts
+        +updatePost(): PUT /api/artist/posts/{postId}
+        +deletePost(): DELETE /api/artist/posts/{postId}
+    }
+
+    class PostController <<controller>> {
+        -me(authentication): Long
+        +getFeed(): GET /api/posts
+        +getArtistPosts(): GET /api/posts/artists/{artistId}
+        +likePost(): POST /api/posts/{postId}/like
+        +unlikePost(): DELETE /api/posts/{postId}/like
+    }
+
+    class AdminPostController <<controller>> {
+        +removePost(): DELETE /api/admin/posts/{postId}
+    }
+}
+
+package "service" {
+    class PostService <<service>> {
+        -MAX_IMAGES: int = 4
+        -MAX_PAGE_SIZE: int = 50
+        -IMAGE_FOLDER: String = "posts"
+        +createPost(artistId, content, images): PostResponse
+        +getMyPosts(artistId, page, size): PageResponse<PostResponse>
+        +updatePost(artistId, postId, content): PostResponse
+        +deletePost(artistId, postId): void
+        +getFeed(userId, page, size): PageResponse<PostResponse>
+        +getArtistPosts(userId, artistId, page, size): PageResponse<PostResponse>
+        +likePost(userId, postId): void
+        +unlikePost(userId, postId): void
+        +removePostByAdmin(postId): void
+        -removePost(post): void
+        -getArtist(artistId): User
+        -getMyPost(artistId, postId): Post
+        -pageable(page, size): Pageable
+        -likedPostIds(userId, posts): Set<Long>
+    }
+
+    class UserService <<service>>
+    class FileStorageService <<service>>
+}
+
+package "repository" {
+    interface PostRepository <<repo>> {
+        +VISIBLE_CONDITION: String
+        +findVisible(pageable): Page<Post>
+        +findVisibleByArtist(artistId, pageable): Page<Post>
+        +findVisibleById(postId): Optional<Post>
+        +findByArtistId(artistId, pageable): Page<Post>
+        +findByIdAndArtistId(id, artistId): Optional<Post>
+        +incrementLikeCount(postId): int
+        +decrementLikeCount(postId): int
+    }
+
+    interface PostLikeRepository <<repo>> {
+        +existsByPostIdAndUserId(postId, userId): boolean
+        +deleteByPostIdAndUser(postId, userId): int
+        +findLikedPostIds(userId, postIds): List<Long>
+        +deleteAllByPostId(postId): int
+    }
+
+    interface UserRepository <<repo>>
+}
+
+package "mapper" {
+    class PostMapper <<mapper>>
+}
+
+package "dto.post" {
+    class CreatePostRequest <<dto>>
+    class UpdatePostRequest <<dto>>
+    class PostResponse <<dto>>
+}
+
+package "dto.song" {
+    class PageResponse<T> <<dto>>
+}
+
+ArtistPostController ..> PostService
+ArtistPostController ..> UserService
+ArtistPostController ..> CreatePostRequest
+ArtistPostController ..> UpdatePostRequest
+ArtistPostController ..> PostResponse : returns
+ArtistPostController ..> PageResponse : returns
+
+PostController ..> PostService
+PostController ..> UserService
+PostController ..> PageResponse : returns
+
+AdminPostController ..> PostService
+
+PostService ..> PostRepository
+PostService ..> PostLikeRepository
+PostService ..> UserRepository
+PostService ..> FileStorageService
+PostService ..> PostMapper
+
+note right of ArtistPostController
+    Gắn @PreAuthorize("hasRole('ARTIST')")
+    ở đầu class
+
+    **createPost** nhận multipart/form-data:
+        content, images (tối đa 4 file)
+end note
+
+note right of PostController
+    Không có @PreAuthorize
+    → mọi tài khoản đã đăng nhập
+      (USER, ARTIST, ADMIN) đều dùng được
+end note
+
+note right of AdminPostController
+    Gắn @PreAuthorize("hasRole('ADMIN')")
+    ở đầu class → Admin xóa bài vi phạm
+end note
+
+note right of PostService
+    **createPost**: tối đa 4 ảnh
+        lỗi giữa chừng → xóa các ảnh đã lưu
+    **likePost**: đã thích rồi → bỏ qua
+        (không báo lỗi, không tăng 2 lần)
+    **unlikePost**: chỉ giảm likeCount
+        khi thật sự xóa được 1 lượt thích
+    **removePost** (dùng chung cho
+        deletePost và removePostByAdmin):
+        xóa lượt thích → xóa bài → xóa file ảnh
+    **likedPostIds**: 1 query lấy các bài
+        mình đã thích trong trang hiện tại
+end note
+
+note right of PostRepository
+    **VISIBLE_CONDITION**:
+        artist.accountStatus = ACTIVE
+        AND artist.role = ARTIST
+        → Artist bị khóa / mất quyền
+          thì bài đăng bị ẩn
+    **incrementLikeCount / decrementLikeCount**:
+        @Modifying @Query cập nhật trực tiếp
+end note
+
+@enduml
