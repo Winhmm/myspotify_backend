@@ -1,0 +1,156 @@
+@startuml UserModule_3_Auth
+
+title Class Diagram - Module Người Dùng (3/5): Đăng ký, Đăng nhập, OTP, Phiên
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "controller" {
+    class AuthController <<controller>> {
+        +register(): POST /api/auth/register
+        +verifyOtp(): POST /api/auth/verify-otp
+        +login(): POST /api/auth/login
+        +forgotPassword(): POST /api/auth/forgot-password
+        +resetPassword(): POST /api/auth/reset-password
+    }
+}
+
+package "service" {
+    class AuthService <<service>> {
+        +register(username, email, password): void
+        +verifyOtp(email, otpCode): void
+        +login(email, password): LoginResponse
+        +forgotPassword(email): void
+        +resetPassword(email, otpCode, newPassword): void
+    }
+
+    class OtpService <<service>> {
+        -OTP_EXPIRE_MINUTES: int = 5
+        -RESEND_COOLDOWN_SECONDS: int = 60
+        -MAX_FAILED_ATTEMPTS: int = 5
+        -RANDOM: SecureRandom
+        -redisTemplate: StringRedisTemplate
+        +generateAndSend(user, purpose): void
+        +generateAndSend(user, purpose, newEmail): void
+        -createAndSend(user, purpose, newEmail, toEmail): void
+        +verifyAndConsume(user, otpCode, purpose): OtpVerification
+    }
+
+    class EmailService <<service>> {
+        -mailSender: JavaMailSender
+        -fromEmail: String
+        +sendOtp(toEmail, otpCode): void
+    }
+
+    class SessionService <<service>> {
+        -KEY_PREFIX: String = "session:"
+        -redisTemplate: StringRedisTemplate
+        -expirationMs: long
+        +createSession(email): String
+        +isValidSession(email, sessionId): boolean
+        +deleteSession(email): void
+        -key(email): String
+    }
+}
+
+package "security" {
+    class JwtUtil <<security>> {
+        -key: SecretKey
+        -expirationMs: long
+        +generateToken(user, sessionId): String
+        +validateToken(token): boolean
+        +getEmailFromToken(token): String
+        +getSessionIdFromToken(token): String
+    }
+}
+
+package "repository" {
+    interface UserRepository <<repo>> {
+        +findByEmail(email): Optional<User>
+        +existsByEmail(email): boolean
+        +existsByUsername(username): boolean
+        +findByArtistRequestStatus(status): List<User>
+        +findTop10ByRoleAndAccountStatusAndArtistNameContainingIgnoreCaseAndIdNot(role, accountStatus, keyword, excludeId): List<User>
+    }
+
+    interface OtpVerificationRepository <<repo>> {
+        +findFirstByUserAndPurposeAndVerifiedFalseOrderByIdDesc(user, purpose): Optional<OtpVerification>
+    }
+}
+
+package "exception" {
+    class EmailSendException <<exception>>
+}
+
+package "dto.auth" {
+    class RegisterRequest <<dto>>
+    class VerifyOtpRequest <<dto>>
+    class LoginRequest <<dto>>
+    class LoginResponse <<dto>>
+    class ForgotPasswordRequest <<dto>>
+    class ResetPasswordRequest <<dto>>
+}
+
+AuthController ..> AuthService
+AuthController ..> RegisterRequest
+AuthController ..> VerifyOtpRequest
+AuthController ..> LoginRequest
+AuthController ..> ForgotPasswordRequest
+AuthController ..> ResetPasswordRequest
+AuthController ..> LoginResponse : returns
+
+AuthService ..> UserRepository
+AuthService ..> OtpService
+AuthService ..> JwtUtil
+AuthService ..> SessionService
+
+OtpService ..> OtpVerificationRepository
+OtpService ..> EmailService
+EmailService ..> EmailSendException : throws
+
+note right of AuthService
+    **login** (UC03) kiểm tra:
+        email + mật khẩu đúng
+        accountStatus = ACTIVE
+        accessStatus = ACCEPT
+    → createSession → generateToken
+end note
+
+note right of OtpService
+    - OTP hết hạn sau 5 phút
+    - Chờ 60 giây mới được gửi lại
+    - Tạo OTP mới → vô hiệu hóa OTP cũ
+    - Nhập sai tối đa 5 lần / 1 mã
+      đếm trong Redis: otp-attempt:<otpId>
+    - Mã OTP sinh bằng SecureRandom
+end note
+
+note right of EmailService
+    Gửi mail lỗi → ném EmailSendException
+    → GlobalExceptionHandler trả 503
+end note
+
+note right of SessionService
+    **1 tài khoản chỉ đăng nhập trên 1 thiết bị** (Redis)
+        key:   session:<email>
+        value: mã phiên (UUID)
+        tự xóa sau expirationMs (24 giờ)
+
+    **createSession** ← AuthService.login (UC03)
+        → ghi đè phiên cũ → thiết bị cũ bị đá ra
+
+    **deleteSession** ← UC06 đăng xuất, UC05 đặt lại
+        mật khẩu, UC09 đổi mật khẩu, UC13 đổi email,
+        UC11 vô hiệu hóa, UC12 xóa tài khoản,
+        UC16 admin khóa
+end note
+
+note right of JwtUtil
+    Token chứa:
+        sub (subject) = email
+        jti (id)      = mã phiên (sessionId)
+end note
+
+@enduml

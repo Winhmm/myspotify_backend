@@ -1,0 +1,169 @@
+@startuml UserModule_4_Account
+
+title Class Diagram - Module Người Dùng (4/5): Quản lý tài khoản & Admin
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "controller" {
+    class UserController <<controller>> {
+        -me(authentication): Long
+        +logout(): POST /api/users/logout
+        +getProfile(): GET /api/users/me/profile
+        +updateProfile(): PUT /api/users/me/profile
+        +requestChangePasswordOtp(): POST /api/users/me/change-password/request-otp
+        +changePassword(): PUT /api/users/me/change-password
+        +updateAvatar(): POST /api/users/me/avatar
+        +requestUpdateEmailOtp(): POST /api/users/me/email/request-otp
+        +updateEmail(): PUT /api/users/me/email
+        +disableAccount(): PUT /api/users/me/disable
+        +deleteAccount(): PUT /api/users/me/delete
+        +requestBecomeArtist(): POST /api/users/me/artist-request
+        +updateArtistProfile(): PUT /api/users/me/artist-profile
+    }
+
+    class AdminController <<controller>> {
+        +getAllUsers(): GET /api/admin/users
+        +lockAccount(): PUT /api/admin/users/{userId}/lock
+        +unlockAccount(): PUT /api/admin/users/{userId}/unlock
+        +assignRole(): PUT /api/admin/users/{userId}/role
+        +getPendingArtistRequests(): GET /api/admin/artist-requests
+        +approveArtistRequest(): PUT /api/admin/artist-requests/{userId}/approve
+        +rejectArtistRequest(): PUT /api/admin/artist-requests/{userId}/reject
+    }
+}
+
+package "service" {
+    class UserService <<service>> {
+        -AVATAR_FOLDER: String = "avatars"
+        +getProfile(userId): User
+        +getByEmail(email): User
+        +updateProfile(userId, fullName): User
+        +requestChangePasswordOtp(userId, currentPassword): void
+        +changePassword(userId, otpCode, newPassword): void
+        +updateAvatar(userId, file): User
+        +requestUpdateEmailOtp(userId, newEmail): void
+        +updateEmail(userId, otpCode): void
+        +disableAccount(userId, currentPassword): void
+        +deleteAccount(userId, currentPassword): void
+        +requestBecomeArtist(userId, artistName, bio): void
+        +updateArtistProfile(userId, artistName, bio): User
+        -checkPassword(user, rawPassword): void
+        -checkActive(user): void
+    }
+
+    class AdminService <<service>> {
+        +getAllUsers(): List<User>
+        +lockAccount(userId): void
+        +unlockAccount(userId): void
+        +getPendingArtistRequests(): List<User>
+        +approveArtistRequest(userId): void
+        +rejectArtistRequest(userId): void
+        +assignRole(userId, role): void
+        -findUser(userId): User
+    }
+
+    class FileStorageService <<service>> {
+        -MAX_MP3_SIZE: long = 20MB
+        -MAX_WAV_SIZE: long = 100MB
+        -MAX_IMAGE_SIZE: long = 2MB
+        -MAX_VIDEO_SIZE: long = 50MB
+        -URL_PREFIX: String = "/uploads/"
+        -AUDIO_FOLDER: String = "songs/audio"
+        -uploadDir: String
+        +saveAudio(file): String
+        +saveImage(file, folder): String
+        +saveVideo(file, folder): String
+        +getAudioDuration(audioUrl): int
+        +getVideoDurationMs(videoUrl): long
+        +delete(url): void
+        -saveFile(file, folder, extension): String
+        -isRealImage(file, extension): boolean
+        -isRealMp4(file): boolean
+    }
+
+    class OtpService <<service>>
+    class SessionService <<service>>
+}
+
+package "repository" {
+    interface UserRepository <<repo>>
+}
+
+package "mapper" {
+    class UserMapper <<mapper>>
+}
+
+package "dto.user" {
+    class UserProfileResponse <<dto>>
+    class UpdateProfileRequest <<dto>>
+    class RequestChangePasswordOtpRequest <<dto>>
+    class ChangePasswordRequest <<dto>>
+    class RequestUpdateEmailOtpRequest <<dto>>
+    class UpdateEmailRequest <<dto>>
+    class AccountActionRequest <<dto>>
+    class ArtistRequest <<dto>>
+    class AssignRoleRequest <<dto>>
+}
+
+UserController ..> UserService
+UserController ..> SessionService
+UserController ..> UserMapper
+UserController ..> UpdateProfileRequest
+UserController ..> RequestChangePasswordOtpRequest
+UserController ..> ChangePasswordRequest
+UserController ..> RequestUpdateEmailOtpRequest
+UserController ..> UpdateEmailRequest
+UserController ..> AccountActionRequest
+UserController ..> ArtistRequest
+UserController ..> UserProfileResponse : returns
+
+AdminController ..> AdminService
+AdminController ..> UserMapper
+AdminController ..> AssignRoleRequest
+AdminController ..> UserProfileResponse : returns
+
+UserService ..> UserRepository
+UserService ..> OtpService
+UserService ..> SessionService
+UserService ..> FileStorageService
+
+AdminService ..> UserRepository
+AdminService ..> SessionService
+
+note right of UserController
+    Không có @PreAuthorize
+    → mọi tài khoản đã đăng nhập
+    **updateAvatar**: multipart key file
+end note
+
+note right of AdminController
+    Gắn @PreAuthorize("hasRole('ADMIN')")
+    ở đầu class → áp dụng cho toàn bộ API
+end note
+
+note right of AdminService
+    **assignRole** (UC18):
+        - Không gán ARTIST trực tiếp
+          → phải đi qua UC17 duyệt yêu cầu
+        - Không đổi role của tài khoản ADMIN
+        - Không đổi role tài khoản DELETED / UNVERIFIED
+        - Thu hồi ARTIST → xóa artistName, bio,
+          artistRequestStatus = NONE
+
+    **lockAccount** (UC16): không khóa ADMIN,
+        khóa xong → deleteSession
+end note
+
+note right of FileStorageService
+    Dùng chung cho mọi module:
+        avatars, songs/covers, songs/canvas,
+        playlists, posts
+    Lưu vào /uploads/<folder>/<uuid>.<đuôi>
+    Kiểm tra nội dung thật của file
+    (isRealImage, isRealMp4), không chỉ đuôi
+end note
+
+@enduml

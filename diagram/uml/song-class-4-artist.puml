@@ -1,0 +1,152 @@
+@startuml SongModule_4_Artist
+
+title Class Diagram - Module Bài Hát (4/7): Artist quản lý bài hát
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "controller" {
+    class ArtistSongController <<controller>> {
+        -me(authentication): Long
+        +uploadSong(): POST /api/artist/songs
+        +getMySongs(): GET /api/artist/songs
+        +searchArtists(): GET /api/artist/search-artists
+        +updateSong(): PUT /api/artist/songs/{songId}
+        +updateCover(): PUT /api/artist/songs/{songId}/cover
+        +updateCanvas(): PUT /api/artist/songs/{songId}/canvas
+        +removeCanvas(): DELETE /api/artist/songs/{songId}/canvas
+        +updateRelease(): PUT /api/artist/songs/{songId}/release
+        +hideSong(): PUT /api/artist/songs/{songId}/hide
+        +showSong(): PUT /api/artist/songs/{songId}/show
+        +deleteSong(): DELETE /api/artist/songs/{songId}
+    }
+}
+
+package "service" {
+    class ArtistSongService <<service>> {
+        -MAX_FEATURED_ARTISTS: int = 5
+        -COVER_FOLDER: String = "songs/covers"
+        -CANVAS_FOLDER: String = "songs/canvas"
+        -MIN_CANVAS_SECONDS: int = 7
+        -MAX_CANVAS_SECONDS: int = 10
+        +uploadSong(artistId, title, genreId, audioFile, coverFile, featuredArtistIds, releaseAt): Song
+        +getMySongs(artistId): List<Song>
+        +searchArtists(artistId, keyword): List<User>
+        +updateSong(artistId, songId, title, featuredArtistIds): Song
+        +updateCover(artistId, songId, coverFile): Song
+        +updateCanvas(artistId, songId, videoFile): Song
+        +removeCanvas(artistId, songId): Song
+        +updateReleaseSchedule(artistId, songId, releaseAt): Song
+        +hideSong(artistId, songId): Song
+        +showSong(artistId, songId): Song
+        +deleteSong(artistId, songId): void
+        -getArtist(artistId): User
+        -getGenre(genreId): Genre
+        -checkFutureTime(releaseAt): void
+        -loadFeaturedArtists(artistId, ids): Set<User>
+        -getMySong(artistId, songId): Song
+        -isReleased(song): boolean
+        -resubmitIfRejected(song): void
+        -wasApproved(song): boolean
+        -checkCanvasDuration(canvasUrl): void
+    }
+
+    class FileStorageService <<service>> {
+        +saveAudio(file): String
+        +saveImage(file, folder): String
+        +saveVideo(file, folder): String
+        +getAudioDuration(audioUrl): int
+        +getVideoDurationMs(videoUrl): long
+        +delete(url): void
+    }
+
+    class UserService <<service>>
+}
+
+package "repository" {
+    interface UserRepository <<repo>> {
+        +findTop10ByRoleAndAccountStatusAndArtistNameContainingIgnoreCaseAndIdNot(role, accountStatus, keyword, excludeId): List<User>
+    }
+
+    interface SongRepository <<repo>>
+    interface GenreRepository <<repo>>
+}
+
+package "mapper" {
+    class SongMapper <<mapper>>
+}
+
+package "dto.song" {
+    class UploadSongRequest <<dto>>
+    class UpdateSongRequest <<dto>>
+    class UpdateReleaseRequest <<dto>>
+    class SongManageResponse <<dto>>
+    class ArtistSummary <<dto>>
+}
+
+ArtistSongController ..> ArtistSongService
+ArtistSongController ..> UserService
+ArtistSongController ..> SongMapper
+ArtistSongController ..> UploadSongRequest
+ArtistSongController ..> UpdateSongRequest
+ArtistSongController ..> UpdateReleaseRequest
+ArtistSongController ..> SongManageResponse : returns
+ArtistSongController ..> ArtistSummary : returns
+
+ArtistSongService ..> SongRepository
+ArtistSongService ..> UserRepository
+ArtistSongService ..> GenreRepository
+ArtistSongService ..> FileStorageService
+
+note right of ArtistSongController
+    Gắn @PreAuthorize("hasRole('ARTIST')")
+    ở đầu class
+
+    **uploadSong** nhận multipart/form-data:
+        title, genreId, audio (file .mp3 / .wav),
+        cover (không bắt buộc),
+        featuredArtistIds (không bắt buộc),
+        releaseAt (không bắt buộc)
+
+    **updateCover** multipart key: cover
+end note
+
+note right of ArtistSongService
+    **loadFeaturedArtists** kiểm tra:
+        - Tối đa 5 người, không trùng nhau
+        - Không chứa chính Artist chính
+        - Mỗi người: role = ARTIST và ACTIVE
+
+    **uploadSong** → PENDING (chờ duyệt)
+
+    **updateSong / updateCover / updateCanvas**
+        → chỉ bài REJECTED quay về PENDING
+          (resubmitIfRejected)
+        → bài APPROVED giữ nguyên trạng thái
+
+    **updateCanvas**: video 7 – 10 giây
+    **updateReleaseSchedule**: bài đã phát hành
+        thì không đổi lịch được
+    **hideSong**: chỉ bài APPROVED → HIDDEN
+    **showSong**: chỉ bài HIDDEN → APPROVED
+    **deleteSong**: → DELETED (soft delete)
+end note
+
+note right of UserRepository
+    UC37 tìm nghệ sĩ để feat.
+    → chỉ lấy role = ARTIST, ACTIVE
+    → bỏ chính mình (IdNot), tối đa 10 kết quả
+end note
+
+note right of FileStorageService
+    **saveAudio**: .mp3 tối đa 20MB, .wav tối đa 100MB
+        → /uploads/songs/audio/<uuid>.<đuôi>
+    **saveImage**: JPG / PNG / WEBP, tối đa 2MB
+        → /uploads/songs/covers/<uuid>.<đuôi>
+    **saveVideo**: MP4, tối đa 50MB
+        → /uploads/songs/canvas/<uuid>.mp4
+end note
+
+@enduml

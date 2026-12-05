@@ -1,0 +1,149 @@
+@startuml UserModule_5_Security
+
+title Class Diagram - Module Người Dùng (5/5): Bảo mật, Cấu hình, Xử lý lỗi
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "config" {
+    class SecurityConfig <<config>> {
+        -jwtUtil: JwtUtil
+        -userDetailsService: CustomUserDetailsService
+        -sessionService: SessionService
+        -rateLimitService: RateLimitService
+        +filterChain(http): SecurityFilterChain
+        +passwordEncoder(): PasswordEncoder
+        -writeJsonError(response, status, message): void
+    }
+
+    class CorsConfig <<config>> {
+        +corsConfigurationSource(): CorsConfigurationSource
+    }
+
+    class WebMvcConfig <<config>> {
+        -uploadDir: String
+        +addResourceHandlers(registry): void
+    }
+}
+
+package "security" {
+    abstract class OncePerRequestFilter
+
+    class JwtAuthenticationFilter <<security>> {
+        +{static} SESSION_ERROR: String = "sessionError"
+        #doFilterInternal(request, response, filterChain): void
+    }
+
+    class RateLimitFilter <<security>> {
+        #shouldNotFilter(request): boolean
+        #doFilterInternal(request, response, filterChain): void
+    }
+
+    class CustomUserDetailsService <<security>> {
+        +loadUserByUsername(email): UserDetails
+    }
+
+    class JwtUtil <<security>>
+}
+
+package "service" {
+    class RateLimitService <<service>> {
+        -redisTemplate: StringRedisTemplate
+        -windowSeconds: int
+        -userRequests: int
+        -authRequests: int
+        +tryAcquire(key, limit): boolean
+        +getRetryAfterSeconds(key): long
+        +getUserRequests(): int
+        +getAuthRequests(): int
+    }
+
+    class SessionService <<service>>
+}
+
+package "repository" {
+    interface UserRepository <<repo>>
+}
+
+package "exception" {
+    class GlobalExceptionHandler <<exception>> {
+        +handleIllegalArgument(e): 400
+        +handleValidation(e): 400
+        +handleNotReadable(e): 400
+        +handleMissingFile(e): 400
+        +handleTypeMismatch(e): 400
+        +handleAuthentication(e): 401
+        +handleAccessDenied(e): 403
+        +handleDataIntegrity(e): 409
+        +handleOptimisticLock(e): 409
+        +handleMaxSize(e): 413
+        +handleMail(e): 503
+        +handleEmailSend(e): 503
+        +handleOther(e): 404/405/415/500
+        -body(message, fallback): Map<String, String>
+    }
+
+    class EmailSendException <<exception>> {
+        +EmailSendException(message, cause)
+    }
+
+    class RuntimeException
+}
+
+JwtAuthenticationFilter -up-|> OncePerRequestFilter
+RateLimitFilter -up-|> OncePerRequestFilter
+EmailSendException -up-|> RuntimeException
+
+SecurityConfig ..> JwtAuthenticationFilter
+SecurityConfig ..> RateLimitFilter
+SecurityConfig ..> CorsConfig
+SecurityConfig ..> SessionService
+SecurityConfig ..> RateLimitService
+JwtAuthenticationFilter ..> JwtUtil
+JwtAuthenticationFilter ..> CustomUserDetailsService
+JwtAuthenticationFilter ..> SessionService
+RateLimitFilter ..> RateLimitService
+CustomUserDetailsService ..> UserRepository
+GlobalExceptionHandler ..> EmailSendException : handles
+
+note right of JwtAuthenticationFilter
+    Mỗi request:
+    1. Token hợp lệ? → lấy email + mã phiên
+    2. Mã phiên khớp Redis?
+       - Khớp     → xác thực User
+       - Không khớp → gắn SESSION_ERROR vào request
+         → SecurityConfig trả 401
+           "Your session has ended..."
+end note
+
+note right of RateLimitService
+    **Giới hạn số request** (Redis, cửa sổ 60 giây)
+        rate:auth:<ip>    → /api/auth/**, 10 lần
+        rate:user:<email> → đã đăng nhập, 100 lần
+        rate:ip:<ip>      → chưa đăng nhập, 100 lần
+    Vượt giới hạn → RateLimitFilter trả 429
+        kèm header Retry-After
+end note
+
+note right of CustomUserDetailsService
+    Tài khoản bị disabled khi:
+        accountStatus khác ACTIVE
+        HOẶC accessStatus khác ACCEPT
+end note
+
+note right of GlobalExceptionHandler
+    Mọi lỗi trả về cùng format:
+    { "message": "..." }
+
+    **handleOptimisticLock**: 2 request sửa
+        cùng 1 bài hát (@Version) → 409
+end note
+
+note right of WebMvcConfig
+    Phục vụ file tĩnh:
+    /uploads/** → thư mục uploadDir
+end note
+
+@enduml

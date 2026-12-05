@@ -1,0 +1,115 @@
+@startuml UserModule_1_Model
+
+title Class Diagram - Module Người Dùng (1/5): Enum & Entity
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "enums" {
+    enum AccountStatus {
+        UNVERIFIED
+        ACTIVE
+        DISABLED
+        DELETED
+    }
+
+    enum AccessStatus {
+        ACCEPT
+        REFUSE
+    }
+
+    enum Role {
+        USER
+        ARTIST
+        ADMIN
+    }
+
+    enum ArtistRequestStatus {
+        NONE
+        PENDING
+        APPROVED
+        REJECTED
+    }
+
+    enum OtpPurpose {
+        REGISTER
+        RESET_PASSWORD
+        CHANGE_PASSWORD
+        CHANGE_EMAIL
+    }
+}
+
+package "entity" {
+    class User <<entity>> {
+        -id: Long
+        -username: String
+        -email: String
+        -password: String {@JsonIgnore}
+        -fullName: String
+        -avatarUrl: String
+        -accountStatus: AccountStatus = UNVERIFIED
+        -role: Role = USER
+        -artistRequestStatus: ArtistRequestStatus = NONE
+        -accessStatus: AccessStatus = REFUSE
+        -artistName: String
+        -bio: String
+    }
+
+    class OtpVerification <<entity>> {
+        -id: Long
+        -user: User
+        -otpCode: String
+        -purpose: OtpPurpose
+        -newEmail: String
+        -expiredAt: LocalDateTime
+        -verified: boolean = false
+    }
+}
+
+User "1" -- "*" OtpVerification
+User --> AccountStatus
+User --> AccessStatus
+User --> Role
+User --> ArtistRequestStatus
+OtpVerification --> OtpPurpose
+
+note right of AccountStatus
+    UNVERIFIED → chưa xác thực OTP
+    ACTIVE     → đang hoạt động
+    DISABLED   → UC11 tự vô hiệu hóa / UC16 admin khóa
+    DELETED    → UC12 Xóa (soft delete)
+end note
+
+note right of AccessStatus
+    Cờ duyệt tài khoản (mặc định REFUSE)
+    ACCEPT → được phép đăng nhập
+    REFUSE → login báo
+        "Account has not been approved yet"
+    Đổi trực tiếp trong database (không có API)
+end note
+
+note right of Role
+    USER   → mặc định khi đăng ký
+    ARTIST → CHỈ được gán khi UC17 duyệt
+             yêu cầu nghệ sĩ
+    ADMIN  → gán thủ công qua UC18
+end note
+
+note right of ArtistRequestStatus
+    NONE     → chưa gửi yêu cầu
+               (hoặc bị UC18 thu hồi quyền ARTIST)
+    PENDING  → UC14 vừa gửi, chờ duyệt
+    APPROVED → UC17 admin duyệt
+    REJECTED → UC17 admin từ chối
+end note
+
+note right of OtpPurpose
+    REGISTER        → UC01 Đăng ký
+    RESET_PASSWORD  → UC04 Quên mật khẩu
+    CHANGE_PASSWORD → UC09 Đổi mật khẩu
+    CHANGE_EMAIL    → UC13 Cập nhật email
+end note
+
+@enduml

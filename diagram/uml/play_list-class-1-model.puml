@@ -1,0 +1,137 @@
+@startuml PlaylistModule_1_Model
+
+title Class Diagram - Module Playlist (1/2): Entity, DTO, Mapper
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "entity" {
+    class User <<entity>>
+    class Song <<entity>>
+
+    class Playlist <<entity>> {
+        -id: Long
+        -owner: User
+        -name: String
+        -description: String
+        -isPublic: boolean = false
+        -coverUrl: String
+        -createdAt: LocalDateTime
+        -updatedAt: LocalDateTime
+        #onCreate(): void {@PrePersist}
+        #onUpdate(): void {@PreUpdate}
+        +markUpdated(): void
+    }
+
+    class PlaylistSong <<entity>> {
+        -id: Long
+        -playlist: Playlist
+        -song: Song
+        -addedAt: LocalDateTime
+        +PlaylistSong(playlist, song)
+        #onCreate(): void {@PrePersist}
+    }
+}
+
+package "dto.playlist" {
+    class CreatePlaylistRequest <<dto>> {
+        -name: String
+        -description: String
+        -isPublic: Boolean
+        -songIds: List<Long>
+        -cover: MultipartFile
+    }
+
+    class UpdatePlaylistRequest <<dto>> {
+        -name: String
+        -description: String
+        -isPublic: Boolean
+    }
+
+    class PlaylistSummaryResponse <<dto>> {
+        -id: Long
+        -name: String
+        -coverUrl: String
+        -isPublic: boolean
+        -ownerId: Long
+        -ownerName: String
+        -songCount: long
+        -createdAt: LocalDateTime
+        -updatedAt: LocalDateTime
+    }
+
+    class PlaylistDetailResponse <<dto>> {
+        -id: Long
+        -name: String
+        -description: String
+        -coverUrl: String
+        -hasCustomCover: boolean
+        -isPublic: boolean
+        -ownerId: Long
+        -ownerName: String
+        -isOwner: boolean
+        -songCount: long
+        -createdAt: LocalDateTime
+        -updatedAt: LocalDateTime
+        -songs: List<PlaylistSongResponse>
+    }
+
+    class PlaylistSongResponse <<dto>> {
+        -song: SongResponse
+        -addedAt: LocalDateTime
+    }
+}
+
+package "dto.song" {
+    class SongResponse <<dto>>
+}
+
+package "mapper" {
+    class PlaylistMapper <<mapper>> {
+        -PlaylistMapper()
+        +{static} toSummaryResponse(playlist, songCount, coverUrl): PlaylistSummaryResponse
+        +{static} toDetailResponse(playlist, items, isOwner): PlaylistDetailResponse
+        +{static} toPlaylistSongResponse(item): PlaylistSongResponse
+    }
+
+    class SongMapper <<mapper>>
+}
+
+Playlist "*" --> "1" User : owner
+PlaylistSong "*" --> "1" Playlist : playlist
+PlaylistSong "*" --> "1" Song : song
+
+PlaylistDetailResponse --> PlaylistSongResponse
+PlaylistSongResponse --> SongResponse
+
+PlaylistMapper ..> PlaylistSummaryResponse
+PlaylistMapper ..> PlaylistDetailResponse
+PlaylistMapper ..> PlaylistSongResponse
+PlaylistMapper ..> SongMapper
+
+note right of Playlist
+    **owner**: người tạo playlist (@ManyToOne)
+        → chỉ owner được sửa / xóa
+    **isPublic**: mặc định riêng tư (false)
+    **coverUrl**: ảnh bìa tự chọn, có thể null
+    **markUpdated**: cập nhật updatedAt khi
+        thêm / bớt bài (bảng playlists không đổi
+        nên @PreUpdate không tự chạy)
+end note
+
+note right of PlaylistSong
+    Bảng trung gian playlist_songs
+    viết thành entity riêng để lưu thêm addedAt
+    Unique (playlist_id, song_id)
+        → 1 bài không lặp lại trong 1 playlist
+end note
+
+note right of PlaylistMapper
+    Chuyển Playlist (entity) → DTO
+    Bài hát bên trong dùng lại
+    SongMapper.toSongResponse
+end note
+
+@enduml

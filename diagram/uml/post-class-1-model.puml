@@ -1,0 +1,101 @@
+@startuml PostModule_1_Model
+
+title Class Diagram - Module Bài Đăng (1/2): Entity, DTO, Mapper
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "entity" {
+    class User <<entity>>
+
+    class Post <<entity>> {
+        -id: Long
+        -artist: User
+        -content: String
+        -imageUrls: List<String>
+        -likeCount: int = 0
+        -createdAt: LocalDateTime
+        -updatedAt: LocalDateTime
+        +Post(artist, content, imageUrls)
+        #onCreate(): void {@PrePersist}
+        #onUpdate(): void {@PreUpdate}
+        +setContent(content): void
+    }
+
+    class PostLike <<entity>> {
+        -id: Long
+        -post: Post
+        -user: User
+        -createdAt: LocalDateTime
+        +PostLike(post, user)
+    }
+}
+
+package "dto.post" {
+    class CreatePostRequest <<dto>> {
+        -content: String
+        -images: List<MultipartFile>
+    }
+
+    class UpdatePostRequest <<dto>> {
+        -content: String
+    }
+
+    class PostResponse <<dto>> {
+        -id: Long
+        -content: String
+        -imageUrls: List<String>
+        -artistId: Long
+        -artistName: String
+        -artistAvatarUrl: String
+        -likeCount: int
+        -likedByMe: boolean
+        -createdAt: LocalDateTime
+        -updatedAt: LocalDateTime
+    }
+}
+
+package "dto.song" {
+    class PageResponse<T> <<dto>>
+}
+
+package "mapper" {
+    class PostMapper <<mapper>> {
+        -PostMapper()
+        +{static} toPostResponse(post, likedByMe): PostResponse
+        +{static} toPageResponse(page, likedPostIds): PageResponse<PostResponse>
+    }
+}
+
+Post "*" --> "1" User : artist
+PostLike "*" --> "1" Post : post
+PostLike "*" --> "1" User : user
+
+PostMapper ..> Post
+PostMapper ..> PostResponse
+PostMapper ..> PageResponse
+
+note right of Post
+    **artist**: Artist đăng bài (@ManyToOne)
+    **imageUrls**: @ElementCollection
+        → bảng phụ post_images (post_id, image_url)
+        → @OrderColumn position: giữ thứ tự ảnh
+    **likeCount**: đếm sẵn số lượt thích,
+        không phải COUNT mỗi lần đọc
+    Chỉ cho sửa content (ảnh không sửa được)
+end note
+
+note right of PostLike
+    Bảng post_likes
+    Unique (post_id, user_id)
+        → 1 người chỉ thích 1 bài 1 lần
+end note
+
+note right of PostMapper
+    likedByMe: người đang xem
+        đã thích bài này chưa
+end note
+
+@enduml

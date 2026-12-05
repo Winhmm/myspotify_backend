@@ -1,0 +1,72 @@
+@startuml SongModule_5_Admin
+
+title Class Diagram - Module Bài Hát (5/7): Admin duyệt bài hát
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "controller" {
+    class AdminSongController <<controller>> {
+        +getSongs(): GET /api/admin/songs?status&page&size
+        +approveSong(): PUT /api/admin/songs/{songId}/approve
+        +rejectSong(): PUT /api/admin/songs/{songId}/reject
+        +removeSong(): PUT /api/admin/songs/{songId}/remove
+    }
+}
+
+package "service" {
+    class AdminSongService <<service>> {
+        -MAX_PAGE_SIZE: int = 50
+        +getSongs(status, page, size): Page<Song>
+        +approveSong(songId): Song
+        +rejectSong(songId, reason): Song
+        +removeSong(songId, reason): Song
+        -getSong(songId): Song
+    }
+}
+
+package "repository" {
+    interface SongRepository <<repo>> {
+        +findByStatusNot(status, pageable): Page<Song>
+        +findByStatus(status, pageable): Page<Song>
+    }
+}
+
+package "mapper" {
+    class SongMapper <<mapper>>
+}
+
+package "dto.song" {
+    class RejectSongRequest <<dto>>
+    class SongManageResponse <<dto>>
+    class PageResponse<T> <<dto>>
+}
+
+AdminSongController ..> AdminSongService
+AdminSongController ..> SongMapper
+AdminSongController ..> RejectSongRequest
+AdminSongController ..> SongManageResponse : returns
+AdminSongController ..> PageResponse : returns
+
+AdminSongService ..> SongRepository
+
+note right of AdminSongController
+    Gắn @PreAuthorize("hasRole('ADMIN')")
+    ở đầu class
+end note
+
+note right of AdminSongService
+    **getSongs**: lọc theo status,
+        không truyền → mọi bài trừ DELETED
+    **approveSong** (UC35): PENDING → APPROVED
+        Artist phải đang ACTIVE, role ARTIST
+        releaseAt trống → phát hành ngay
+    **rejectSong** (UC35): PENDING → REJECTED
+        + lý do (rejectReason)
+    **removeSong** (UC36): gỡ bài APPROVED / HIDDEN
+        → REJECTED + lý do
+end note
+
+@enduml
