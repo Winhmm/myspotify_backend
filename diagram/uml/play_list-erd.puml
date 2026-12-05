@@ -1,0 +1,130 @@
+@startuml ERD_PlaylistModule
+
+hide circle
+
+skinparam linetype ortho
+skinparam shadowing false
+
+skinparam entity {
+    BackgroundColor #F8F9FA
+    BorderColor #343A40
+    HeaderBackgroundColor #E9ECEF
+}
+
+skinparam note {
+    BackgroundColor #FFF8E1
+    BorderColor #E0A800
+    FontColor #444444
+    FontSize 11
+}
+
+' ================= BẢNG =================
+
+entity "users" as users {
+    * id : BIGINT <<PK>>
+    --
+    * username : VARCHAR(50)
+    * account_status : ENUM
+    ... (các cột khác xem ERD Module Người Dùng)
+}
+
+entity "songs" as songs {
+    * id : BIGINT <<PK>>
+    --
+    * artist_id : BIGINT
+      cover_url : VARCHAR(255)
+    * status : ENUM
+      release_at : DATETIME(6)
+    ... (các cột khác xem ERD Module Bài Hát)
+}
+
+entity "playlists" as playlists {
+    * id : BIGINT <<PK, AUTO_INCREMENT>>
+    --
+    * user_id : BIGINT <<FK → users.id>>
+    * name : VARCHAR(100)
+      description : VARCHAR(300)
+    * is_public : BIT(1)
+      cover_url : VARCHAR(255)
+    * created_at : DATETIME(6)
+    * updated_at : DATETIME(6)
+}
+
+entity "playlist_songs" as playlist_songs {
+    * id : BIGINT <<PK, AUTO_INCREMENT>>
+    --
+    * playlist_id : BIGINT <<FK → playlists.id>>
+    * song_id : BIGINT <<FK → songs.id>>
+    * added_at : DATETIME(6)
+    --
+    UNIQUE uk_playlist_songs_playlist_song (playlist_id, song_id)
+}
+
+' ================= QUAN HỆ =================
+
+users ||--o{ playlists : "tạo\n(1 tài khoản tối đa 50 playlist)"
+playlists ||--o{ playlist_songs : "chứa\n(tối đa 200 bài)"
+songs ||--o{ playlist_songs : "nằm trong\n(1 bài nằm trong nhiều playlist)"
+
+' ================= GIẢI THÍCH: playlists =================
+
+note right of playlists
+    **BẢNG playlists** - mỗi dòng là 1 playlist
+
+    **user_id**: chủ playlist (người tạo)
+        Mọi tài khoản (USER, ARTIST, ADMIN) đều tạo được
+        Chỉ chủ playlist được sửa / xóa,
+        Admin cũng KHÔNG sửa được playlist của người khác
+
+    **name**: tên playlist (bắt buộc, tối đa 100 ký tự),
+        được trùng tên với playlist khác
+    **description**: mô tả (không bắt buộc, tối đa 300 ký tự)
+
+    **is_public**: 1 = công khai, 0 = riêng tư
+        Mặc định riêng tư khi tạo
+        Người khác chỉ xem được playlist công khai
+        của tài khoản đang ACTIVE
+
+    **cover_url**: ảnh bìa RIÊNG do chủ tải lên
+        VD: /uploads/playlists/<uuid>.jpg
+        JPG / PNG / WEBP ≤ 2MB
+        NULL → dùng ảnh bìa của bài đầu tiên
+        (ảnh dự phòng này KHÔNG lưu vào database,
+        mỗi lần hiển thị lại tính)
+
+    **created_at**: thời điểm tạo
+    **updated_at**: lần sửa gần nhất (sửa thông tin,
+        đổi / gỡ ảnh, thêm / bỏ bài)
+
+    Xóa playlist = xóa hẳn (không phải soft delete):
+        xóa playlist_songs → xóa playlists → xóa file ảnh
+end note
+
+' ================= GIẢI THÍCH: playlist_songs =================
+
+note bottom of playlist_songs
+    **BẢNG playlist_songs** - bảng trung gian
+    Mỗi dòng = 1 bài nằm trong 1 playlist
+
+    Không dùng @ManyToMany như song_featured_artists
+    vì cần thêm cột **added_at** để sắp thứ tự
+
+    **added_at**: thời điểm thêm bài
+        Thứ tự bài = added_at tăng dần, rồi id tăng dần
+        → thêm trước đứng trước, bài mới luôn ở cuối
+
+    **UNIQUE (playlist_id, song_id)**:
+        1 bài chỉ nằm 1 lần trong 1 playlist
+
+    **Quy tắc**:
+    - Tạo playlist bắt buộc có ít nhất 1 bài,
+      sau đó bỏ hết bài vẫn được
+    - Chỉ thêm được bài đã phát hành
+    - Bài bị ẩn / bị gỡ / Artist bị khóa:
+      dòng VẪN giữ nguyên, chỉ không hiển thị
+      → phát hành lại thì tự hiện lại đúng vị trí cũ
+    - Giới hạn 200 bài đếm cả bài đang bị ẩn
+    - Bỏ bài khỏi playlist không ảnh hưởng bài hát gốc
+end note
+
+@enduml

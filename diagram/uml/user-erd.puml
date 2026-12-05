@@ -1,0 +1,183 @@
+@startuml ERD_UserModule
+
+hide circle
+
+skinparam linetype ortho
+skinparam shadowing false
+
+skinparam entity {
+    BackgroundColor #F8F9FA
+    BorderColor #343A40
+    HeaderBackgroundColor #E9ECEF
+}
+
+skinparam note {
+    BackgroundColor #FFF8E1
+    BorderColor #E0A800
+    FontColor #444444
+    FontSize 11
+}
+
+' ================= MYSQL =================
+
+entity "users" as users {
+    * id : BIGINT <<PK, AUTO_INCREMENT>>
+    --
+    * username : VARCHAR(50) <<UNIQUE>>
+    * email : VARCHAR(100) <<UNIQUE>>
+    * password : VARCHAR(255)
+      full_name : VARCHAR(100)
+      avatar_url : VARCHAR(255)
+    * account_status : ENUM
+    * role : ENUM
+    * artist_request_status : ENUM
+    * access_status : ENUM
+      artist_name : VARCHAR(100)
+      bio : VARCHAR(255)
+    --
+    INDEX idx_users_artist_request_status (artist_request_status)
+}
+
+entity "otp_verifications" as otp_verifications {
+    * id : BIGINT <<PK, AUTO_INCREMENT>>
+    --
+    * user_id : BIGINT <<FK → users.id>>
+    * otp_code : VARCHAR(10)
+    * purpose : ENUM
+      new_email : VARCHAR(100)
+    * expired_at : DATETIME(6)
+    * verified : BIT(1)
+    --
+    INDEX idx_otp_user_purpose_verified (user_id, purpose, verified)
+}
+
+' ================= REDIS (không phải bảng MySQL) =================
+
+entity "session:<email>" as redis_session <<Redis>> #FFEBEE {
+    * key : String = "session:" + users.email
+    --
+    * value : String = mã phiên (UUID)
+    * TTL : 86400 giây (24 giờ)
+}
+
+entity "otp-attempt:<otpId>" as redis_otp_attempt <<Redis>> #FFEBEE {
+    * key : String = "otp-attempt:" + otp_verifications.id
+    --
+    * value : số lần nhập sai mã OTP
+    * TTL : 300 giây (5 phút)
+}
+
+entity "rate:<loại>:<định danh>" as redis_rate <<Redis>> #FFEBEE {
+    * key : String
+        rate:auth:<địa chỉ IP>
+        rate:user:<email>
+        rate:ip:<địa chỉ IP>
+    --
+    * value : số request trong cửa sổ hiện tại
+    * TTL : 60 giây
+}
+
+' ================= QUAN HỆ =================
+
+users ||--o{ otp_verifications : "có"
+users ||..o| redis_session : "đang đăng nhập\n(0 hoặc 1 phiên)"
+otp_verifications ||..o| redis_otp_attempt : "đếm số lần nhập sai"
+users ||..o| redis_rate : "rate:user:<email>"
+
+' ================= GHI CHÚ =================
+
+note right of users
+    **password**: mật khẩu đã băm bằng BCrypt,
+        không bao giờ lưu mật khẩu gốc
+    **avatar_url**: VD /uploads/avatars/<uuid>.jpg
+        JPG / PNG / WEBP ≤ 2MB (UC07)
+
+    **account_status**: UNVERIFIED | ACTIVE | DISABLED | DELETED
+        (mặc định UNVERIFIED khi đăng ký,
+        ACTIVE sau khi xác thực OTP ở UC02,
+        DISABLED ở UC11 hoặc khi Admin khóa ở UC16,
+        Admin mở khóa → ACTIVE,
+        DELETED ở UC12 - soft delete)
+
+    **role**: USER | ARTIST | ADMIN
+        (mặc định USER khi đăng ký,
+        ARTIST CHỈ khi Admin duyệt yêu cầu ở UC17,
+        UC18: Admin đổi role giữa USER và ADMIN,
+        KHÔNG gán thẳng ARTIST được;
+        đổi role của 1 Artist → thu hồi quyền Artist;
+        không đổi được role của tài khoản ADMIN)
+
+    **artist_request_status**: NONE | PENDING | APPROVED | REJECTED
+        (mặc định NONE, chuyển PENDING ở UC14,
+        Admin duyệt / từ chối ở UC17,
+        về NONE khi bị thu hồi quyền Artist ở UC18)
+
+    **access_status**: ACCEPT | REFUSE
+        (quyền vào web, chỉ chủ dự án cấp)
+        mặc định REFUSE khi đăng ký
+        → không đăng nhập được (UC03)
+        Chủ dự án tự đổi sang ACCEPT bằng câu SQL,
+        không có API nào đổi được cột này
+
+    **artist_name**, **bio**: có giá trị khi gửi yêu cầu
+        (PENDING) hoặc khi role = ARTIST (sửa ở UC19);
+        bị xóa khi bị từ chối hoặc bị thu hồi quyền Artist
+end note
+
+note right of otp_verifications
+    **purpose**: REGISTER | RESET_PASSWORD |
+        CHANGE_PASSWORD | CHANGE_EMAIL
+    **new_email**: chỉ có giá trị khi
+        purpose = CHANGE_EMAIL (UC13)
+    **expired_at**: thời điểm tạo + 5 phút
+        Gửi lại mã phải chờ 60 giây sau lần gửi trước
+    **verified**: 0 = còn dùng được,
+        1 = đã dùng hoặc đã bị OTP mới thay thế
+end note
+
+note bottom of redis_session
+    **REDIS - lưu trên RAM, KHÔNG phải bảng MySQL**
+    Mục đích: 1 tài khoản chỉ đăng nhập trên 1 thiết bị
+
+    **key**: "session:" + email
+        VD: session:phong@gmail.com
+    **value**: mã phiên (UUID), cũng được ghi vào
+        trường "jti" của token JWT
+    **TTL**: tự xóa sau 24 giờ (= thời hạn token)
+
+    **Tạo / ghi đè**: khi đăng nhập (UC03)
+        → thiết bị cũ có mã phiên khác → bị đá ra
+    **Kiểm tra**: mỗi request, so sánh "jti"
+        trong token với value trong Redis
+    **Xóa**: đăng xuất (UC06), đặt lại / đổi mật khẩu
+        (UC05, UC09), đổi email (UC13), vô hiệu hóa /
+        xóa tài khoản (UC11, UC12), Admin khóa (UC16)
+
+    Đường nét đứt: không có khóa ngoại thật,
+    chỉ liên kết qua giá trị users.email
+end note
+
+note bottom of redis_otp_attempt
+    **Chống đoán mã OTP**
+    Mỗi lần nhập mã: tăng bộ đếm của mã đó
+    Sai quá 5 lần → mã bị khóa,
+        phải xin mã mới
+    Nhập đúng → xóa key
+    Đếm ở Redis (không đếm trong MySQL) vì
+        MySQL hoàn tác (rollback) khi có lỗi
+        → bộ đếm sẽ không bao giờ tăng
+end note
+
+note bottom of redis_rate
+    **Giới hạn tần suất (rate limit)**
+    rate:auth:<IP>  : API /api/auth/** (đăng ký, đăng nhập,
+        OTP, quên mật khẩu) → tối đa 10 request / 60 giây / IP
+    rate:user:<email> : request đã đăng nhập
+        → tối đa 100 request / 60 giây / tài khoản
+    rate:ip:<IP> : request chưa đăng nhập còn lại
+        → tối đa 100 request / 60 giây / IP
+    Vượt giới hạn → 429, header Retry-After = số giây còn lại
+    File /uploads/** không bị tính
+end note
+
+@enduml

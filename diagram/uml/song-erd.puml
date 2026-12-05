@@ -1,0 +1,297 @@
+@startuml ERD_SongModule
+
+hide circle
+
+skinparam linetype ortho
+skinparam shadowing false
+
+skinparam entity {
+    BackgroundColor #F8F9FA
+    BorderColor #343A40
+    HeaderBackgroundColor #E9ECEF
+}
+
+skinparam note {
+    BackgroundColor #FFF8E1
+    BorderColor #E0A800
+    FontColor #444444
+    FontSize 11
+}
+
+' ================= MYSQL =================
+
+entity "users" as users {
+    * id : BIGINT <<PK>>
+    --
+    * account_status : ENUM
+    * role : ENUM
+      artist_name : VARCHAR(100)
+      bio : VARCHAR(255)
+      avatar_url : VARCHAR(255)
+    ... (các cột khác xem ERD Module Người Dùng)
+}
+
+entity "genres" as genres {
+    * id : BIGINT <<PK, AUTO_INCREMENT>>
+    --
+    * name : VARCHAR(50) <<UNIQUE>>
+}
+
+entity "songs" as songs {
+    * id : BIGINT <<PK, AUTO_INCREMENT>>
+    --
+    * artist_id : BIGINT <<FK → users.id>>
+      genre_id : BIGINT <<FK → genres.id>>
+    * title : VARCHAR(150)
+    * audio_url : VARCHAR(255)
+      cover_url : VARCHAR(255)
+      canvas_url : VARCHAR(255)
+    * duration_seconds : INT
+    * play_count : BIGINT
+    * status : ENUM
+      release_at : DATETIME(6)
+      reject_reason : VARCHAR(255)
+    * created_at : DATETIME(6)
+    * updated_at : DATETIME(6)
+    * version : BIGINT
+    --
+    INDEX idx_songs_status_release (status, release_at)
+    INDEX idx_songs_artist_status (artist_id, status)
+}
+
+entity "song_featured_artists" as song_featured_artists {
+    * song_id : BIGINT <<PK, FK → songs.id>>
+    * artist_id : BIGINT <<PK, FK → users.id>>
+    --
+    PRIMARY KEY (song_id, artist_id)
+}
+
+entity "song_lyrics" as song_lyrics {
+    * id : BIGINT <<PK, AUTO_INCREMENT>>
+    --
+    * song_id : BIGINT <<FK → songs.id, UNIQUE>>
+    * content : TEXT
+    * updated_at : DATETIME(6)
+}
+
+' ================= MONGODB (không phải bảng MySQL) =================
+
+entity "listening_history" as listening_history <<MongoDB>> #E8F5E9 {
+    * _id : ObjectId
+    --
+    * userId : Long  (= users.id)
+    * songId : Long  (= songs.id)
+    * playedAt : Date
+    --
+    INDEX idx_user_played_at (userId tăng, playedAt giảm)
+    INDEX idx_played_at_ttl (playedAt, tự xóa sau 90 ngày)
+}
+
+' ================= REDIS (không phải bảng MySQL) =================
+
+entity "play:<songId>:<email>" as redis_play <<Redis>> #FFEBEE {
+    * key : String = "play:" + songs.id + ":" + users.email
+    --
+    * value : "1"
+    * TTL : 30 giây
+}
+
+' ================= QUAN HỆ =================
+
+users ||--o{ songs : "là Artist chính\n(1 Artist đăng nhiều bài)"
+songs ||--o{ song_featured_artists : "có Artist feat.\n(1 bài có 0..5 người feat.)"
+users ||--o{ song_featured_artists : "được feat.\n(1 Artist feat. nhiều bài)"
+genres |o--o{ songs : "thuộc thể loại\n(1 bài có 1 thể loại)"
+songs ||--o| song_lyrics : "có lời\n(0 hoặc 1 bản lời)"
+users ||..o{ listening_history : "đã nghe"
+songs ||..o{ listening_history : "được nghe"
+songs ||..o{ redis_play : "chống tăng lượt nghe ảo"
+
+' ================= GIẢI THÍCH: songs =================
+
+note right of songs
+    **BẢNG songs** - mỗi dòng là 1 bài hát
+
+    **artist_id**: Artist CHÍNH - người đăng bài,
+        có quyền sửa / ẩn / xóa / đổi lịch bài hát
+
+    **genre_id**: thể loại, Artist chọn khi đăng (bắt buộc),
+        KHÔNG đổi được sau khi đăng
+        NULL chỉ với bài đăng trước khi có tính năng thể loại
+
+    **title**: tên bài hát (bắt buộc, tối đa 150 ký tự)
+
+    **audio_url**: đường dẫn file nhạc
+        MP3 ≤ 20MB hoặc WAV ≤ 100MB
+        VD: /uploads/songs/audio/<uuid>.mp3
+        File nằm trên ổ đĩa VPS, database chỉ lưu đường dẫn
+        KHÔNG đổi được sau khi đăng
+
+    **cover_url**: ảnh bìa (không bắt buộc, đổi được ở UC30)
+        VD: /uploads/songs/covers/<uuid>.jpg
+        JPG / PNG / WEBP ≤ 2MB
+
+    **canvas_url**: video nền ngắn chạy lặp khi nghe (không bắt buộc)
+        MP4 ≤ 50MB, dài 7 – 10 giây
+        VD: /uploads/songs/canvas/<uuid>.mp4
+        Artist thêm / đổi / gỡ sau khi đăng bài
+
+    **duration_seconds**: thời lượng bài hát (giây)
+        Backend tự đọc từ file nhạc khi tải lên
+
+    **play_count**: lượt nghe, mặc định 0
+        +1 mỗi lần bài được phát (UC24),
+        1 tài khoản + 1 bài chỉ tính 1 lượt mỗi 30 giây
+
+    **status**: trạng thái bài hát
+        PENDING  → chờ Admin duyệt (vừa tải lên, hoặc
+                   bài REJECTED vừa được Artist sửa)
+        APPROVED → đã duyệt (đã lên lịch / đã phát hành)
+        REJECTED → bị từ chối (UC35) / bị gỡ (UC36), kèm lý do
+        HIDDEN   → Artist tự ẩn (UC32), hiện lại → APPROVED
+        DELETED  → đã xóa, soft delete (UC33),
+                   file nhạc / ảnh / canvas bị xóa khỏi ổ đĩa
+
+    **release_at**: thời điểm phát hành
+        - NULL khi PENDING → "phát hành ngay sau khi duyệt"
+        - Có giá trị khi PENDING → lịch Artist chọn (UC27)
+        - Khi Admin duyệt (UC35): NULL → gán = thời điểm duyệt
+        → Mọi bài APPROVED đều có release_at
+        - Đổi lịch (UC31) chỉ khi bài chưa phát hành
+
+    **reject_reason**: lý do bị từ chối / bị gỡ
+        Bị xóa (NULL) khi bài được duyệt
+        hoặc được gửi duyệt lại
+
+    **created_at**: thời điểm tải lên (tự gán)
+    **updated_at**: thời điểm sửa gần nhất (tự gán)
+        Tăng lượt nghe KHÔNG làm đổi updated_at
+
+    **version**: khóa lạc quan (optimistic locking)
+        Tăng 1 mỗi lần bài được lưu
+        2 người sửa cùng 1 bài cùng lúc
+        → người lưu sau nhận lỗi 409, phải tải lại
+end note
+
+' ================= GIẢI THÍCH: song_featured_artists =================
+
+note bottom of song_featured_artists
+    **BẢNG song_featured_artists** - bảng trung gian
+    lưu các Artist được feat. trong bài hát
+
+    Mỗi dòng = 1 Artist được feat. trong 1 bài
+    PRIMARY KEY (song_id, artist_id)
+        → không feat. trùng 1 người 2 lần trong 1 bài
+
+    **VD**: bài id = 5 của Artist A, feat. B (id = 8) và C (id = 9)
+        songs:                  id = 5, artist_id = A
+        song_featured_artists:  (5, 8)
+                                (5, 9)
+        → Hiển thị: "A feat. B, C"
+
+    **Quy tắc**:
+    - Tối đa 5 người feat. / 1 bài
+    - Chỉ feat. được user có role = ARTIST và ACTIVE
+        (tìm Artist để feat. ở UC37)
+    - Không feat. chính Artist chính của bài
+    - Người feat. chỉ được ghi tên,
+      KHÔNG có quyền sửa / ẩn / xóa bài
+    - Sửa danh sách feat. (UC29): bài giữ nguyên trạng thái,
+      trừ bài REJECTED → tự về PENDING (gửi duyệt lại)
+end note
+
+' ================= GIẢI THÍCH: genres, song_lyrics =================
+
+note left of genres
+    **BẢNG genres** - thể loại nhạc
+    25 thể loại có sẵn (Pop, Ballad, Rap, Lofi...),
+    thêm 1 lần bằng câu INSERT trong MySQL,
+    KHÔNG có chức năng thêm / sửa / xóa thể loại
+    Dùng để: chọn khi đăng bài, lọc danh sách bài (UC20),
+    gợi ý bài theo thể loại
+end note
+
+note bottom of song_lyrics
+    **BẢNG song_lyrics** - lời bài hát
+    Quan hệ 1 - 1: mỗi bài có tối đa 1 bản lời
+        (song_id là UNIQUE)
+
+    **content**: 2 kiểu
+        - Lời thường: chỉ có chữ
+        - Lời có mốc thời gian (LRC):
+          [00:12.50] Chiều nay mưa rơi bên hiên
+          → frontend tô sáng đúng dòng đang hát
+        Hoặc mọi dòng đều có mốc, hoặc không dòng nào có
+        Tối đa 300 dòng, mỗi dòng tối đa 200 ký tự
+
+    Artist chính thêm / sửa / xóa lời bài của mình
+    Người nghe chỉ xem được lời của bài đã phát hành
+    Thêm / sửa lời KHÔNG đổi trạng thái bài hát
+end note
+
+' ================= GIẢI THÍCH: lịch sử nghe, Redis =================
+
+note right of listening_history
+    **MONGODB - collection listening_history**
+    (database dạng tài liệu, KHÔNG phải bảng MySQL)
+
+    Mỗi document = 1 lượt nghe được tính (UC24)
+    VD: { userId: 7, songId: 40, playedAt: 2026-12-24 20:05 }
+    Ghi chạy nền (@Async): người nghe không phải chờ
+
+    Dùng cho mục "Nghe gần đây" của người nghe
+        (lấy 100 lượt nghe mới nhất)
+    TTL index: tự xóa lượt nghe cũ hơn 90 ngày
+
+    Đường nét đứt: không có khóa ngoại thật,
+    chỉ lưu giá trị users.id, songs.id
+end note
+
+note bottom of redis_play
+    **REDIS - chống tăng lượt nghe ảo**
+    Khi người nghe bấm phát (UC24):
+    SET key = "1" CHỈ KHI CHƯA CÓ, sống 30 giây
+        - Đặt được → lượt nghe được tính
+          (play_count + 1, ghi listening_history)
+        - Đã có → vừa nghe bài này < 30 giây trước
+          → không tính
+        - Redis lỗi → vẫn tính
+end note
+
+' ================= GIẢI THÍCH: điều kiện hiển thị =================
+
+note left of users
+    **Bài "đã phát hành"** (người nghe thấy, UC20 → UC25)
+    khi đủ 3 điều kiện:
+        songs.status = APPROVED
+        AND songs.release_at <= hiện tại
+        AND Artist CHÍNH (users qua songs.artist_id):
+            account_status = ACTIVE
+            AND role = ARTIST
+
+    → Artist chính bị khóa / vô hiệu hóa / xóa /
+      thu hồi quyền → bài tự ẩn, mở lại → tự hiện
+
+    **Artist feat.** bị khóa / mất quyền:
+    → bài VẪN hiện, chỉ ẩn tên người đó
+
+    **Trang Artist (UC25)** hiển thị bài mà Artist đó:
+        - là Artist chính (songs.artist_id), HOẶC
+        - được feat. (song_featured_artists.artist_id)
+end note
+
+' ================= GIẢI THÍCH: index =================
+
+note left of songs
+    **INDEX** - giúp truy vấn nhanh hơn
+
+    **idx_songs_status_release** (status, release_at)
+        → lấy danh sách bài đã phát hành (UC20)
+        → Admin lọc bài PENDING (UC34)
+
+    **idx_songs_artist_status** (artist_id, status)
+        → Artist xem bài hát của mình (UC28)
+        → trang Artist (UC25)
+end note
+
+@enduml

@@ -1,0 +1,142 @@
+@startuml ERD_PostModule
+
+hide circle
+
+skinparam linetype ortho
+skinparam shadowing false
+
+skinparam entity {
+    BackgroundColor #F8F9FA
+    BorderColor #343A40
+    HeaderBackgroundColor #E9ECEF
+}
+
+skinparam note {
+    BackgroundColor #FFF8E1
+    BorderColor #E0A800
+    FontColor #444444
+    FontSize 11
+}
+
+' ================= BẢNG =================
+
+entity "users" as users {
+    * id : BIGINT <<PK>>
+    --
+    * account_status : ENUM
+    * role : ENUM
+      artist_name : VARCHAR(100)
+      avatar_url : VARCHAR(255)
+    ... (các cột khác xem ERD Module Người Dùng)
+}
+
+entity "posts" as posts {
+    * id : BIGINT <<PK, AUTO_INCREMENT>>
+    --
+    * artist_id : BIGINT <<FK → users.id>>
+    * content : TEXT
+    * like_count : INT
+    * created_at : DATETIME(6)
+    * updated_at : DATETIME(6)
+    --
+    INDEX idx_posts_created_at (created_at)
+}
+
+entity "post_images" as post_images {
+    * post_id : BIGINT <<PK, FK → posts.id>>
+    * position : INT <<PK>>
+    --
+    * image_url : VARCHAR(255)
+    --
+    PRIMARY KEY (post_id, position)
+}
+
+entity "post_likes" as post_likes {
+    * id : BIGINT <<PK, AUTO_INCREMENT>>
+    --
+    * post_id : BIGINT <<FK → posts.id>>
+    * user_id : BIGINT <<FK → users.id>>
+    * created_at : DATETIME(6)
+    --
+    UNIQUE uk_post_likes_post_user (post_id, user_id)
+}
+
+' ================= QUAN HỆ =================
+
+users ||--o{ posts : "đăng bài\n(chỉ ARTIST)"
+posts ||--o{ post_images : "có ảnh\n(0..4 ảnh)"
+posts ||--o{ post_likes : "được thích"
+users ||--o{ post_likes : "thích\n(mọi tài khoản)"
+
+' ================= GIẢI THÍCH: posts =================
+
+note right of posts
+    **BẢNG posts** - mỗi dòng là 1 bài đăng của Artist
+    (giống đăng bài trên Facebook, KHÔNG gắn với bài hát)
+
+    **artist_id**: Artist đăng bài
+        Chỉ tài khoản ARTIST đang ACTIVE đăng được
+        Chỉ Artist đăng bài được sửa / xóa bài của mình
+
+    **content**: nội dung (bắt buộc, tối đa 2000 ký tự)
+        Sửa được, ảnh thì KHÔNG sửa được
+
+    **like_count**: số lượt thích, mặc định 0
+        Lưu sẵn để không phải đếm lại mỗi lần mở bảng tin
+        +1 / -1 bằng 1 câu UPDATE ngay trong database
+        → nhiều người bấm cùng lúc không bị mất lượt
+        Không bao giờ nhỏ hơn 0
+
+    **created_at**: thời điểm đăng
+    **updated_at**: lần sửa nội dung gần nhất
+        Bằng đúng created_at nếu chưa sửa lần nào
+        Khác created_at → hiện "(đã chỉnh sửa)"
+
+    Đăng xong hiện NGAY, KHÔNG cần Admin duyệt
+    Bảng tin: bài của mọi Artist, mới đăng trước
+
+    **Bài "đang hiển thị"** khi Artist đăng bài:
+        account_status = ACTIVE AND role = ARTIST
+    → Artist bị khóa / mất quyền: bài tự ẩn,
+      không thích được; mở lại → tự hiện
+
+    Xóa bài = xóa hẳn (không phải soft delete):
+    - Artist xóa bài của mình
+    - Admin gỡ bài vi phạm của bất kỳ Artist nào
+    → xóa post_likes, post_images, posts, file ảnh
+
+    **INDEX idx_posts_created_at**: bảng tin luôn
+        lấy bài mới nhất trước
+end note
+
+' ================= GIẢI THÍCH: post_images =================
+
+note bottom of post_images
+    **BẢNG post_images** - ảnh của bài đăng
+    Không có entity riêng: Hibernate tự quản lý
+    (@ElementCollection trong entity Post)
+
+    **position**: thứ tự ảnh trong bài (0, 1, 2, 3)
+    **image_url**: VD /uploads/posts/<uuid>.jpg
+        JPG / PNG / WEBP, mỗi ảnh ≤ 2MB
+    Tối đa 4 ảnh / 1 bài, bài không có ảnh
+        thì không có dòng nào
+end note
+
+' ================= GIẢI THÍCH: post_likes =================
+
+note bottom of post_likes
+    **BẢNG post_likes** - ai đã thích bài nào
+    Mỗi dòng = 1 người thích 1 bài
+    Mọi tài khoản (USER, ARTIST, ADMIN) đều thích được
+
+    **UNIQUE (post_id, user_id)**:
+        1 người chỉ thích 1 bài 1 lần
+        Bấm thích lần 2 → không lỗi, không tăng số
+        Bấm đúp đúng cùng lúc → database chặn dòng thứ 2
+
+    Dùng để biết "tôi đã thích bài này chưa"
+    (like_count trong posts dùng để hiện tổng số)
+end note
+
+@enduml
